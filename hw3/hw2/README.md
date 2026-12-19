@@ -1,227 +1,196 @@
-# ДЗ2. Хранилище банковских транзакций и оркестрация в Apache Airflow
+# ДЗ3. Аналитическая витрина и дашборд
 
+Витрина `vitrina` строится из ODS (таблицы транзакций по картам, ДЗ1/ДЗ2) и подключена к дашборду в Power BI.
+Автоматические проверки лежат в `checks/` и запускаются одной командой (`pytest`).
 
+> Места в угловых скобках `<<...>>` заполняются результатами ваших запусков.
 
-Пайплайн берёт CSV с транзакциями, раскладывает данные по слоям **STG -> ODS**
-и загружает их в PostgreSQL под управлением Airflow (DAG `hw2`).
+## 1. Связь с ДЗ1 и ДЗ2
 
-## 1. Связь с ДЗ1 и источник данных
+- **ДЗ1**: модель БД по фрод-транзакциям (`holders`, `cards`, `cities`, `merchants`, `categories`, `transactions`) и загрузка данных из Kaggle.
+- **ДЗ2**: оркестрация загрузки в Airflow (STG -> ODS, `ON CONFLICT DO NOTHING`, `load_log`). Папка `hw2/` внутри `hw3/` - копия решения ДЗ2 для справки, для запуска ДЗ3 она не нужна.
+- **ДЗ3**: используется та же модель ODS (`load_log` расширен счётчиками по таблицам). Поверх ODS построена витрина и дашборд.
+  Extract/Load повторно не разрабатывался: данные грузятся тем же `init.sql` + `load.sql`, что и раньше.
 
-- ДЗ1 (папка `hw1/`): модель данных по фрод-транзакциям и первая загрузка в PostgreSQL.
-- ДЗ2 (папка `hw2/`): та же предметная область, но загрузка автоматизирована в Airflow
-  с разбивкой на задачи, слоями, инкрементальной загрузкой и логом пакетов.
-- Источник: генератор Sparkov (`Sparkov_Data_Generation/datagen.py`).
-  DAG запускает его с параметрами `-n 40`, период `01-01-2022 .. 01-31-2022`.
-- Первичная (начальная) загрузка делается в ноутбуке `notebooks/etl.ipynb`
-  (в `load_log` это пакет `id=1`).
+## 2. Потребитель и вопросы
 
-## 2. DAG и декомпозиция
+Потребитель: аналитик банка, который смотрит структуру карточных расходов.
 
+1. В каких категориях средний чек выше всего?
+2. Как средний чек зависит от времени суток (`morning / midday / evening / night`)?
+3. Где выше доля фродовых операций и как показатели меняются по месяцам?
+
+## 3. Источник и выборка
+
+- **Полные данные**: Kaggle `priyamchoksi/credit-card-transactions-dataset`, 1 296 675 строк. Скачиваются и подготавливаются в `notebooks/etl.ipynb` (нужен `KAGGLE_API_TOKEN` в `.env`), результат пишется в `init/data/df.csv`.
+- **Небольшой вход для проверки**: `sample/df_sample.csv`, 600 синтетических транзакций (генератор `sample/make_sample.py`, `seed=42`, персональных данных нет). Позволяет воспроизвести всё без Kaggle.
+- Большие выгрузки и `.env` в Git не попадают (см. `.gitignore`).
+
+## 4. Путь данных
+
+```mermaid
+flowchart LR
+    A[Kaggle CSV / sample CSV] --> B[etl.ipynb: типизация, age, part_day]
+    B --> C[init/data/df.csv]
+    C --> D[STG: таблица all<br/>init.sql]
+    D --> E[ODS: holders, cards, cities,<br/>merchants, categories, transactions<br/>load.sql]
+    E --> F[(VIEW public.vitrina<br/>vitrina.sql)]
+    F --> G[Power BI: vitrina.pbix]
+    F --> H[checks/test_vitrina.py]
 ```
-gen_data -> transform -> create_table_all -> load_data_totable
-```
 
-| Задача | Слой | Что делает |
+## 5. Проект витрины
+
+**Гранулярность**: одна строка = одна комбинация `category x part_day x trans_year x trans_month`.
+**Ключ**: `(category, part_day, trans_year, trans_month)`.
+
+| Поле | Роль | Правило расчёта |
 |---|---|---|
-| `gen_data` | source | Запускает datagen, объединяет CSV, сохраняет `transactions.csv` |
-| `transform` | подготовка | Типизирует поля, считает `age`, `trans_year/month/day/time`, `part_day`, делает `trans_num` уникальным внутри пакета |
-| `create_table_all` | STG | Выполняет `init.sql` (создание таблиц) и загружает CSV в STG-таблицу `all` через `COPY` |
-| `load_data_totable` | ODS | Выполняет `load.sql` (STG -> ODS) и `log.sql` (запись пакета в `load_log`, удаление STG) |
+| `category` | измерение | `categories.category` через `transactions.category_id` |
+| `part_day` | измерение | `morning` 06:00-12:00, `midday` 12:00-18:00, `evening` 18:00-23:59:59, `night` 00:00-06:00 (считается в `etl.ipynb`) |
+| `trans_year`, `trans_month` | измерения | из даты транзакции |
+| `cnt_trans` | показатель | `COUNT(*)` |
+| `avg_amt` | показатель, USD | `ROUND(AVG(amt), 2)` |
+| `sum_amt` | показатель, USD | `ROUND(SUM(amt), 2)` |
+| `cnt_cards` | показатель | `COUNT(DISTINCT card_id)`, **не складывается между группами** |
+| `cnt_merchants` | показатель | `COUNT(DISTINCT merchant_id)`, **не складывается между группами** |
+| `fraud_share` | показатель, доля 0..1 | `ROUND(AVG(is_fraud), 4)` |
 
-Параметры DAG: `schedule=None` (ручной запуск), `retries=2`, `retry_delay=5 c`,
-`execution_timeout=30 мин`, `max_active_runs=1`.
+**Фильтр включения**: `amt IS NOT NULL AND amt > 0` (пустые и нулевые суммы в расчёт не входят).
 
-## 3. Слои данных
+**Физическое представление**: обычный `VIEW` (`CREATE OR REPLACE VIEW`, файл `vitrina.sql`).
+Почему view: витрина всегда отражает текущее состояние ODS, не хранит копию данных и не требует отдельного расписания.
+Обновление: полный пересчёт при каждом запросе к view; в Power BI данные обновляются кнопкой «Обновить».
+Повторное выполнение `vitrina.sql` на том же входе даёт тот же результат (проверяется тестом `test_rebuild_view_is_idempotent`).
 
-Схема движения данных:
+## 6. Запуск после клонирования
 
+Требования: Docker + Docker Compose, Python 3.14 и [uv](https://docs.astral.sh/uv/) (или любой Python с `pip`).
+Все команды выполняются из папки `hw3/`.
+
+```bash
+# 1. Настройки (значения по умолчанию подходят для локального запуска)
+cp .env.example .env
+
+# 2. Вход: небольшой пример (для полных данных см. раздел 3 и notebooks/etl.ipynb)
+mkdir -p init/data
+cp sample/df_sample.csv init/data/df.csv
+
+# 3. PostgreSQL; при первом старте init.sql создаёт таблицы и грузит STG-таблицу "all"
+docker compose up -d
+# дождитесь строки "PostgreSQL init process complete" в `docker logs de_postgres`
+
+# 4. STG -> ODS (одной транзакцией, иначе load_id не проставится)
+docker cp load.sql de_postgres:/tmp/load.sql
+docker exec de_postgres psql -U postgres -d fraud_de -v ON_ERROR_STOP=1 -1 -f /tmp/load.sql
+
+# 5. Витрина
+docker cp vitrina.sql de_postgres:/tmp/vitrina.sql
+docker exec de_postgres psql -U postgres -d fraud_de -v ON_ERROR_STOP=1 -f /tmp/vitrina.sql
+
+# 6. Запрос к сохранённому объекту
+docker exec de_postgres psql -U postgres -d fraud_de -c "SELECT * FROM vitrina ORDER BY category, trans_year, trans_month, part_day LIMIT 10;"
 ```
-datagen (CSV) -> transform -> STG: "all" -> ODS: holders, cards, cities,
-                                                   merchants, categories,
-                                                   transactions, load_log
+
+Если в `.env` указан другой `DB_USER`, подставьте его вместо `postgres`.
+
+Повтор на том же входе (STG пересоздаётся и заполняется из того же `df.csv`, затем снова `load.sql`):
+
+```bash
+docker exec de_postgres psql -U postgres -v ON_ERROR_STOP=1 -f /docker-entrypoint-initdb.d/init.sql
+docker exec de_postgres psql -U postgres -d fraud_de -v ON_ERROR_STOP=1 -1 -f /tmp/load.sql
 ```
 
-![схема](schema.png)
+## 7. Автоматические проверки
 
-### STG (staging)
+```bash
+pip install -r checks/requirements.txt   # один раз (psycopg2-binary, pytest, python-dotenv)
+pytest checks -v
+```
 
-- Назначение: буфер для одного пакета данных после типизации.
-- Таблица: `all` (одна широкая таблица, затем из неё заполняются все таблицы ODS).
-- Поля и типы: `cc_num varchar(50)`, `merchant varchar(100)`, `category varchar(20)`,
-  `amt numeric(20,10)`, `first`, `last varchar(20)`, `gender varchar(1)` (M/F),
-  `street varchar(50)`, `city varchar(30)`, `state varchar(2)`, `zip int`,
-  `lat`, `long double`, `city_pop int`, `job varchar(100)`, `dob date`,
-  `trans_num varchar(100)`, `unix_time int`, `merch_lat`, `merch_long double`,
-  `is_fraud int`, `merch_zipcode double`, `age int`, `trans_year`, `trans_month`,
-  `trans_day int`, `trans_time time`, `part_day varchar(50)`.
-- Ключ: нет (буфер).
-- Гранулярность: одна строка = одна транзакция из пакета.
-- Обновление: таблица удаляется (`DROP TABLE "all"`) после загрузки в ODS и
-  создаётся заново в следующем запуске. Причина: STG используется только как временный
-  буфер одного пакета, накапливать в нём данные не нужно, а полная история хранится в ODS.
+Подключение берётся из `.env` (`DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASS`, `DB_NAME`). Переменная `EXPECTED_TRANSACTIONS` (необязательно) задаёт ожидаемое число строк в ODS.
 
-### ODS (operational data store)
+| Проверка | Что проверяет |
+|---|---|
+| `test_vitrina_not_empty` | витрина не пустая |
+| `test_grain_key_is_unique` | ключ `category, part_day, trans_year, trans_month` уникален |
+| `test_required_fields_not_null` | нет `NULL` в ключевых полях и показателях |
+| `test_part_day_values_are_valid` | `part_day` только из четырёх допустимых значений |
+| `test_total_count_matches_ods` | `SUM(cnt_trans)` = число транзакций ODS с `amt > 0` |
+| `test_total_amount_matches_ods` | `SUM(sum_amt)` = `SUM(amt)` по ODS (допуск на округление) |
+| `test_avg_amt_per_group_matches_ods` | `avg_amt` каждой группы = независимый `AVG(amt)` по ODS для той же группы |
+| `test_row_level_consistency` | `avg_amt * cnt_trans ~ sum_amt`, `fraud_share` в [0,1], `cnt_cards <= cnt_trans` |
+| `test_bi_average_of_group_avgs_matches_ods` (по `category` и по `part_day`) | значение диаграмм BI (`AVG(avg_amt)`) = среднее от средних групп, посчитанное по ODS |
+| `test_bi_max_of_group_avgs_matches_ods` | значение карточек `Max of avg_amt` = максимум средних групп по ODS |
+| `test_rebuild_view_is_idempotent` | повторное создание view не меняет содержимое (хэш результата) |
+| `test_ods_has_no_duplicate_transactions` | после повторных загрузок в ODS нет дублей `trans_num` |
 
-| Таблица | Поля и типы | Ключи | Гранулярность | Обновление |
+Результат на `sample/df_sample.csv` после двух загрузок подряд: `13 passed`.
+
+Те же проверки запускаются автоматически в GitHub Actions (`.github/workflows/hw3-checks.yml` в корне репозитория): поднимается PostgreSQL, пример загружается дважды, строится витрина, выполняется `pytest`.
+
+### Повтор обработки того же входа
+
+| Вход | Момент | `count(*)` в `transactions` | `count(DISTINCT trans_num)` | строк в `vitrina` | `SUM(cnt_trans)` |
+|---|---|---|---|---|---|
+| `sample/df_sample.csv` | после запуска 1 | 600 | 600 | 270 | 600 |
+| `sample/df_sample.csv` | после запуска 2 (тот же вход) | 600 | 600 | 270 | 600 |
+| полный Kaggle-набор | после запуска 1 | <<число>> | <<число>> | <<число>> | <<число>> |
+| полный Kaggle-набор | после запуска 2 | <<число>> | <<число>> | <<число>> | <<число>> |
+
+Скриншоты: <<вставить>>.
+
+## 8. Дашборд (Power BI)
+
+Файл `vitrina.pbix`. Источник: PostgreSQL `localhost:5433`, база `fraud_de`, объект `public.vitrina`.
+Если после клонирования обновление не работает: «Главная -> Преобразовать данные -> Параметры источника данных» и укажите `localhost:5433` и `fraud_de`.
+
+Карточки (все построены на `vitrina`, деньги в долларах США):
+
+1. «Средняя сумма транзакций по категориям» - столбчатая диаграмма (сравнение групп).
+2. «Средняя сумма транзакций по времени в сутках» - столбчатая диаграмма.
+3. «Максимальные значения по категориям, доллары» - KPI-карточки `Max of avg_amt` для `entertainment` и `food_dining`.
+4. <<динамика по `trans_year`/`trans_month` или детальная таблица - добавить и описать>>
+
+Срез: <<срез по `trans_year` и/или `category`; указать, какие карточки он меняет, а какие нет>>.
+
+**Как считаются метрики.** Витрина агрегирована до `category x part_day x year x month`. В диаграммах стоит агрегация `Average of avg_amt`: это **среднее по группам витрины**, где каждая группа (месяц и время суток) имеет одинаковый вес независимо от числа транзакций в ней. Это не средний чек по всем транзакциям категории: такое значение считается как `SUM(sum_amt) / SUM(cnt_trans)` и может отличаться (оба варианта есть в `checks/bi_reconcile.sql`). В карточках `Max of avg_amt` берётся максимум по группам.
+
+`cnt_cards` и `cnt_merchants` между группами не суммируются (distinct-count); в карточках их можно показывать только в разрезе одной группы.
+
+![Дашборд](docs/dashboard.png)
+
+### Сверка BI с SQL
+
+Запросы: `checks/bi_reconcile.sql`. Фильтры в BI и в SQL одинаковые. Те же значения проверяются автоматически тестами `test_bi_*`.
+
+| Показатель | Фильтр | BI | SQL | Совпало |
 |---|---|---|---|---|
-| `holders` | `id serial`, `first`, `last varchar(20)`, `job varchar(70)`, `gender varchar(1)`, `dob date`, `age int`, `zip int` | PK `id`; уникально `(first, last, job, gender, dob, zip)` | один держатель карты | INSERT новых, `ON CONFLICT DO NOTHING` |
-| `cards` | `id serial`, `cc_num varchar(50)`, `holder_id int` | PK `id`; уникально `cc_num`; FK `holder_id -> holders` | одна карта | INSERT новых |
-| `cities` | `id serial`, `city varchar(30)`, `state varchar(2)`, `city_pop int` | PK `id`; уникально `(city, state)` | один город | INSERT новых |
-| `merchants` | `id serial`, `merchant varchar(50)`, `street varchar(100)`, `city_id int`, `merch_lat`, `merch_long double`, `merch_zipcode int` | PK `id`; уникально `(merchant, merch_lat, merch_long)`; FK `city_id -> cities` | один мерчант | INSERT новых |
-| `categories` | `id serial`, `category varchar(20)` | PK `id`; уникально `category` | одна категория | INSERT новых |
-| `transactions` | `id serial`, `amt numeric(20,10)`, `trans_num varchar(100)`, `unix_time int`, `is_fraud int`, `lat`, `long double`, `card_id int`, `merchant_id int`, `category_id int`, `trans_year`, `trans_month`, `trans_day int`, `trans_time time`, `part_day varchar(50)`, `load_id int` | PK `id`; уникально `trans_num`; FK на `cards`, `merchants`, `categories`, `load_log` | одна транзакция | INSERT новых, `ON CONFLICT (trans_num) DO NOTHING` |
-| `load_log` | `id serial`, `business_date timestamp NOT NULL`, `rows_generated int`, `holders_inserted int`, `cards_inserted int`, `cities_inserted int`, `merchants_inserted int`, `categories_inserted int`, `trans_inserted int` | PK `id`; UNIQUE `business_date` | один загруженный пакет с разбивкой по таблицам | INSERT одной строки на каждый запуск |
+| Max of avg_amt | category = entertainment | 102,56 | <<результат запроса 1>> | <<да/нет>> |
+| Max of avg_amt | category = food_dining | 86,46 | <<результат запроса 1>> | <<да/нет>> |
+| Average of avg_amt | category = travel | <<из BI>> | <<результат запросов 2 и 3>> | <<да/нет>> |
 
-## 4. Способ загрузки: инкрементальная (слой ODS)
+## 9. Ограничения
 
-- **Источник append-only**: транзакции это неизменяемые факты, поэтому обновления и удаления
-  существующих записей источником не предполагаются.
-- **Бизнес-ключ**: `trans_num` для транзакций; для справочников свои уникальные ключи (см. таблицу выше).
-- **Отбор новых записей**: источник отдаёт полный срез пакета, новые строки выделяются
-  сравнением по ключу: вставка делается с `ON CONFLICT ... DO NOTHING`, уже загруженные записи не дублируются.
-  Инкремент реализован на слое ODS (`load.sql`).
-- **Прогресс**: каждый запуск пишет запись в `load_log` (`business_date` = `logical_date` запуска,
-  число сгенерированных и загруженных строк).
-- **Опоздавшие записи**: попадают в базу как новые ключи при следующем запуске.
-- **Удаления и обновления**: не обрабатываются (см. раздел 8).
+- Витрина - view: при большом ODS каждый запрос пересчитывает агрегат (оптимизация и инкрементальное обновление не делались).
+- `cnt_cards` и `cnt_merchants` не аддитивны.
+- Показатели `Average of avg_amt` в BI - это среднее по группам витрины, а не средний чек по транзакциям (см. раздел 8); для среднего по транзакциям используется `SUM(sum_amt) / SUM(cnt_trans)` (запрос 5 в `checks/bi_reconcile.sql`).
+- Дашборд Power BI лежит в репозитории как `.pbix`; пересоздать его можно по разделу 8 и SQL из `vitrina.sql`.
 
-## 5. Запуск
+## 10. Структура папки
 
-
-База до запуска:
-
-![alt text](image-11.png)
-
-#### Первый запуск
-
-
-![alt text](image-12.png)  
-
-![alt text](image-13.png) 
-
-![alt text](image-14.png)
-
-
-Требования: Docker, Docker Compose, свободные порты `8080` (Airflow) и `5433` (PostgreSQL).
-
-
-1. Скопировать настройки: `cp .env.example .env` и заполнить значения
-   (`DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASS`, `DB_NAME`, `AIRFLOW_USER`, `AIRFLOW_PASSWORD`).
-   Файл `.env` в Git не попадает (см. `.gitignore`).
-2. Поднять Airflow и PostgreSQL: `docker compose -f hw2/docker-compose.yaml up -d --build`.
-   (Отдельный `docker-compose.yml` в корне `hw2/` поднимает только PostgreSQL.)
-3. Для первичной загрузки данных выполнить `notebooks/etl.ipynb`.
-4. Открыть Airflow UI `http://localhost:8080`, включить DAG `hw2` и нажать Trigger DAG.
-5. Дождаться статуса `success` у всех четырёх задач.
-
-Параметры запуска: `batch_size` (по умолчанию 32), остальные настройки берутся из переменных окружения.
-
-## 6. Как прочитать результат каждого слоя
-
-STG (чтобы данные не удалялись, закомментировать `DROP TABLE "all"` в `log.sql`):
-
-```sql
-SELECT count(*) FROM "all";
-SELECT * FROM "all" LIMIT 10;
-```
-
-ODS:
-
-```sql
-SELECT count(*), count(DISTINCT trans_num) FROM transactions;
-SELECT * FROM load_log ORDER BY id;
-SELECT * FROM transactions WHERE load_id = 2 LIMIT 10;
-```
-
-## 7. Повторный запуск и проверки качества
-
-### Повторный запуск на одном входе
-
-Закомменчу удаление csv и сделаю еще один прогон:
-
-![alt text](image-15.png) 
-
-
-![alt text](image-16.png)  
-
-
-Затем закомменчу таски по генерации данных и их трансформации и сделаю еще один прогон:
-
-![alt text](image-17.png) 
-
-Те же строки не вставились:
-
-![alt text](image-18.png)
-
-
-![alt text](image-19.png)
-
-
-
-
-### Демонстрация дедупликации внутри пакета
-
-Генератор выдаёт повторяющиеся номера транзакций. В `transform` их делают уникальными строкой
-
-```python
-df['trans_num'] = df['trans_num'].astype(str) + '_' + df.groupby('trans_num').cumcount().astype(str)
-```
-
-Если строку закомментировать, пакет содержит дубли, но в ODS они не попадают:
-в `load_log` `rows_generated = 6276`, `rows_inserted = 4482`, в `transactions` для этого пакета 4482 строки.
-
-![код](image-7.png)
-![граф DAG](image-8.png)
-![load_log](image-9.png)
-![результат](image-10.png)
-
-### Проверки качества
-
-Проверки заданы ограничениями в БД и срабатывают при загрузке:
-
-- `card_id NOT NULL` в `transactions`;
-- `UNIQUE (trans_num)` в `transactions`, `UNIQUE (business_date)` в `load_log`;
-- `CHECK (gender IN ('M','F'))`, `CHECK (amt >= 0)`, `CHECK (zip >= 0)`, `CHECK (is_fraud IN (0,1))`.
-
-Нарушение приводит к ошибке SQL и статусу `failed` у задачи. <ДОБАВИТЬ: скриншот нарушения и
-(желательно) отдельную задачу quality_check с SQL-проверками.>
-
-## 8. Ограничения и возможные улучшения
-
-- Не обрабатываются обновления существующих записей и удаления (источник считается append-only).
-- Нет истории изменений сущностей (SCD2) и dbt.
-- `load_id` проставляется отдельным `UPDATE` по `trans_num`, поэтому у ранее загруженных строк он
-  может перезаписываться. Улучшение: проставлять `load_id` прямо в `INSERT`.
-- Добавить отдельную задачу `quality_check` в DAG.
-
-## 9. Структура репозитория
-
-```
+```text
 hw3/
-├── README.md                     # новый
-├── .env.example                  # обновлён: DB_*, KAGGLE_API_TOKEN
-├── .gitignore
-├── .python-version
-├── pyproject.toml
-├── uv.lock
-├── docker-compose.yml            # PostgreSQL (порт 5433)
-├── init/
-│   ├── init.sql                  # DDL и загрузка STG-таблицы "all"
-│   └── data/                     # df.csv, в Git не попадает
-├── load.sql                      # STG -> ODS
-├── vitrina.sql                   # витрина (view)
-├── vitrina.pbix                  # дашборд Power BI
-├── notebooks/
-│   └── etl.ipynb                 # Extract/Transform полных данных Kaggle
-├── sample/                       # новый: небольшой вход
-│   ├── df_sample.csv             # 600 синтетических строк
-│   └── make_sample.py            # генератор, seed=42
-├── checks/                       # новый: автоматические проверки
-│   ├── test_vitrina.py           # 13 тестов (pytest)
-│   └── bi_reconcile.sql          # сверка BI с SQL
-├── docs/
-│   └── dashboard.png             # скриншот дашборда, нужно добавить
-├── src/
-│   └── hw1/__init__.py           # остаток шаблона uv, можно удалить
-└── hw2/                          # копия решения ДЗ2, лучше удалить
+  README.md
+  .env.example, .gitignore, pyproject.toml, uv.lock
+  docker-compose.yml          # PostgreSQL
+  init/init.sql               # DDL + загрузка STG
+  load.sql                    # STG -> ODS
+  vitrina.sql                 # витрина (view)
+  vitrina.pbix                # дашборд Power BI
+  notebooks/etl.ipynb         # Extract/Transform полных данных
+  sample/                     # небольшой вход и его генератор
+  checks/                     # автоматические проверки, requirements.txt и сверка с BI
+  docs/dashboard.png          # скриншот дашборда
+  hw2/                        # копия решения ДЗ2 (справочно)
 ```

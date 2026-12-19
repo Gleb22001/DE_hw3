@@ -1,0 +1,4 @@
+# Зависимости для автоматических проверок (checks/test_vitrina.py)
+psycopg2-binary>=2.9.13
+pytest>=9.2.0
+python-dotenv>=1.2.4

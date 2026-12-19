@@ -197,52 +197,31 @@ df['trans_num'] = df['trans_num'].astype(str) + '_' + df.groupby('trans_num').cu
 ## 9. Структура репозитория
 
 ```
-DE/
-│
-├── .vscode/
-│
-├── Sparkov_Data_Generation/
-│
-├── hw1/
-│
-╔══════════════════════════════════════════════════════════════════════════╗
-║ 🟦  hw2/                                                                 ║
-║                                                                           ║
-║   ├── hw2/                        # вложенная папка с кодом пайплайна     ║
-║   │   ├── dags/                                                           ║
-║   │   │   └── hw2.py              # DAG: gen_data → transform →           ║
-║   │   │                           #   create_table_all → load_data_totable║
-║   │   ├── init/                                                           ║
-║   │   │   └── init.sql            # DDL/инициализация БД                  ║
-║   │   ├── Dockerfile              # образ Airflow                         ║
-║   │   ├── config.py               # конфиг пайплайна                      ║
-║   │   ├── docker-compose.yaml     # Airflow + Postgres                    ║
-║   │   ├── load.sql                # STG → ODS (ON CONFLICT DO NOTHING)    ║
-║   │   ├── log.sql                 # работа с load_log                     ║
-║   │	├── env.example
-║   │   ├── README.md
-║   │   └── requirements.txt        # Python-зависимости                    ║
-║   │                                                                       ║
-║   ├── init/                                                               ║
-║   │   └── init.sql                # ещё один init-скрипт                  ║
-║   │                                                                       ║
-║   ├── notebooks/                                                          ║
-║   │   └── etl.ipynb               # исследовательский ноутбук ETL         ║
-║   │                                                                       ║
-║   ├── src/                                                                ║
-║   │   └── hw1/                                                            ║
-║   │       └── __init__.py                                                 ║
-║   │                                                                       ║
-║   ├── .gitignore                                                          ║
-║   ├── .python-version                                                     ║
-║   ├── docker-compose.yml          # альтернативный compose-файл           ║
-║   ├── load.sql                    # ещё один load.sql (в корне hw2)       ║
-║   ├── pyproject.toml              # управление зависимостями (uv)         ║
-║   └── uv.lock                     # lock-файл зависимостей                ║
-║                                                                           ║
-╚═══════════════════════════════════════════════════════════════════════════╝
-│
+hw3/
+├── README.md                     # новый
+├── .env.example                  # обновлён: DB_*, KAGGLE_API_TOKEN
 ├── .gitignore
-│
-└── test.ipynb
+├── .python-version
+├── pyproject.toml
+├── uv.lock
+├── docker-compose.yml            # PostgreSQL (порт 5433)
+├── init/
+│   ├── init.sql                  # DDL и загрузка STG-таблицы "all"
+│   └── data/                     # df.csv, в Git не попадает
+├── load.sql                      # STG -> ODS
+├── vitrina.sql                   # витрина (view)
+├── vitrina.pbix                  # дашборд Power BI
+├── notebooks/
+│   └── etl.ipynb                 # Extract/Transform полных данных Kaggle
+├── sample/                       # новый: небольшой вход
+│   ├── df_sample.csv             # 600 синтетических строк
+│   └── make_sample.py            # генератор, seed=42
+├── checks/                       # новый: автоматические проверки
+│   ├── test_vitrina.py           # 13 тестов (pytest)
+│   └── bi_reconcile.sql          # сверка BI с SQL
+├── docs/
+│   └── dashboard.png             # скриншот дашборда, нужно добавить
+├── src/
+│   └── hw1/__init__.py           # остаток шаблона uv, можно удалить
+└── hw2/                          # копия решения ДЗ2, лучше удалить
 ```

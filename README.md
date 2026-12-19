@@ -2,50 +2,15 @@
 
 ```
 DE/
-│
+├── .github/
+│   └── workflows/
+│       └── hw3-checks.yml        # новый: автопроверки ДЗ3 в GitHub Actions
 ├── .vscode/
-│
-├── Sparkov_Data_Generation/
-│
-├── hw1/
-│
-╔══════════════════════════════════════════════════════════════════════════╗
-║ 🟦  hw2/                                                                 ║
-║                                                                           ║
-║   ├── hw2/                        # вложенная папка с кодом пайплайна     ║
-║   │   ├── dags/                                                           ║
-║   │   │   └── hw2.py              # DAG: gen_data → transform →           ║
-║   │   │                           #   create_table_all → load_data_totable║
-║   │   ├── init/                                                           ║
-║   │   │   └── init.sql            # DDL/инициализация БД                  ║
-║   │   ├── Dockerfile              # образ Airflow                         ║
-║   │   ├── config.py               # конфиг пайплайна                      ║
-║   │   ├── docker-compose.yaml     # Airflow + Postgres                    ║
-║   │   ├── load.sql                # STG → ODS (ON CONFLICT DO NOTHING)    ║
-║   │   ├── log.sql                 # работа с load_log                     ║
-║   │	├── env.example
-║   │   ├── README.md
-║   │   └── requirements.txt        # Python-зависимости                    ║
-║   │                                                                       ║
-║   ├── init/                                                               ║
-║   │   └── init.sql                # ещё один init-скрипт                  ║
-║   │                                                                       ║
-║   ├── notebooks/                                                          ║
-║   │   └── etl.ipynb               # исследовательский ноутбук ETL         ║
-║   │                                                                       ║
-║   ├── src/                                                                ║
-║   │   └── hw1/                                                            ║
-║   │       └── __init__.py                                                 ║
-║   │                                                                       ║
-║   ├── .gitignore                                                          ║
-║   ├── .python-version                                                     ║
-║   ├── docker-compose.yml          # альтернативный compose-файл           ║
-║   ├── load.sql                    # ещё один load.sql (в корне hw2)       ║
-║   ├── pyproject.toml              # управление зависимостями (uv)         ║
-║   └── uv.lock                     # lock-файл зависимостей                ║
-║                                                                           ║
-╚═══════════════════════════════════════════════════════════════════════════╝
-│
+│   └── settings.json
+├── Sparkov_Data_Generation/      # генератор синтетических данных (ДЗ2)
+├── hw1/                          # ДЗ1: модель БД и первичная загрузка
+├── hw2/                          # ДЗ2: Airflow
+│   └── hw2/                      # DAG, Dockerfile, docker-compose.yaml, load.sql, log.sql
+├── hw3/                          # ДЗ3: витрина и дашборд (схема ниже)
 ├── .gitignore
-│
-└── test.ipynb
+├── README.md                     # новый: описание всех трёх ДЗ

@@ -28,7 +28,4 @@ GROUP BY category ORDER BY 2 DESC;
 SELECT part_day, ROUND(AVG(avg_amt), 2) AS bi_avg_of_group_avgs
 FROM vitrina GROUP BY part_day ORDER BY 2 DESC;
 
--- 5) Для справки (в BI не используется): средний чек по всем транзакциям категории.
--- Отличается от п. 2, потому что группы разного размера входят в п. 2 с одинаковым весом.
-SELECT category, ROUND(SUM(sum_amt) / SUM(cnt_trans), 2) AS avg_per_transaction
-FROM vitrina GROUP BY category ORDER BY 2 DESC;
+

@@ -8,6 +8,8 @@ hw2/.env
 hw2/hw2/.env
 hw2/init/data/df.csv
 hw2/notebooks/data/
+hw3/.venv
+hw3/hw2/logd
 Sparkov_Data_Generation/.venv
 __pycache__/
 *.pyc

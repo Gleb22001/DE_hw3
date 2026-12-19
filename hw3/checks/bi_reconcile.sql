@@ -8,7 +8,7 @@ SELECT category, MAX(avg_amt) AS max_avg_amt
 FROM vitrina
 WHERE category IN ('entertainment', 'food_dining')
 GROUP BY category;
--- на скриншоте: entertainment = 102,56; food_dining = 86,46
+-- на скриншоте: entertainment = 70,75; food_dining = 86,46
 
 -- 2) Столбчатая "Средняя сумма по категориям" - то, что показывает BI (по витрине):
 SELECT category, ROUND(AVG(avg_amt), 2) AS bi_avg_of_group_avgs

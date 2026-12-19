@@ -56,16 +56,16 @@ pytest checks -v
 
 ```text
 DE/
-  .github/workflows/hw3-checks.yml   # автопроверки ДЗ3 в GitHub Actions
-  .gitignore
-  README.md
-  Sparkov_Data_Generation/           # генератор данных (ДЗ2)
-  hw1/                               # ДЗ1
-  hw2/                               # ДЗ2 (Airflow лежит во вложенной hw2/hw2/)
-  hw3/                               # ДЗ3
+├── .vscode/
+├── Sparkov_Data_Generation/     # генератор данных (ДЗ2)
+├── hw1/                         # ДЗ1
+├── hw2/                         # ДЗ2 (Airflow лежит во вложенной hw2/hw2/)
+├── hw3/                         # ДЗ3
+├── .gitignore
+└── README.md
 ```
 
 ## Секреты и большие файлы
 
 `.env`, токены, Docker volumes, `.venv`, `data/` и большие выгрузки в Git не публикуются.
-В каждой папке с настройками есть `.env.example` с именами переменных.
+В папках `hw2/` и `hw3/` есть `.env.example` с именами переменных.

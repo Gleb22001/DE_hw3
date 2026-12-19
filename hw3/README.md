@@ -3,8 +3,6 @@
 Витрина `vitrina` строится из ODS (таблицы транзакций по картам, ДЗ1/ДЗ2) и подключена к дашборду в Power BI.
 Автоматические проверки лежат в `checks/` и запускаются одной командой (`pytest`).
 
-> Места в угловых скобках `<<...>>` заполняются результатами ваших запусков.
-
 ## 1. Связь с ДЗ1 и ДЗ2
 
 - **ДЗ1**: модель БД по фрод-транзакциям (`holders`, `cards`, `cities`, `merchants`, `categories`, `transactions`) и загрузка данных из Kaggle.
@@ -65,7 +63,7 @@ flowchart LR
 
 ## 6. Запуск после клонирования
 
-Требования: Docker + Docker Compose, Python 3.14 и [uv](https://docs.astral.sh/uv/) (или любой Python с `pip`).
+Требования: Docker + Docker Compose, Python 3.14 (или любой Python с `pip` для проверок).
 Все команды выполняются из папки `hw3/`.
 
 ```bash
@@ -104,9 +102,8 @@ docker exec de_postgres psql -U postgres -d fraud_de -v ON_ERROR_STOP=1 -1 -f /t
 ## 7. Автоматические проверки
 
 ```bash
-uv add --dev pytest        # один раз
-uv run pytest checks -v
-# либо: pip install psycopg2-binary pytest python-dotenv && pytest checks -v
+pip install -r checks/requirements.txt   # один раз (psycopg2-binary, pytest, python-dotenv)
+pytest checks -v
 ```
 
 Подключение берётся из `.env` (`DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASS`, `DB_NAME`). Переменная `EXPECTED_TRANSACTIONS` (необязательно) задаёт ожидаемое число строк в ODS.
@@ -128,7 +125,6 @@ uv run pytest checks -v
 
 Результат на `sample/df_sample.csv` после двух загрузок подряд: `13 passed`.
 
-
 ## 8. Дашборд (Power BI)
 
 Файл `vitrina.pbix`. Источник: PostgreSQL `localhost:5433`, база `fraud_de`, объект `public.vitrina`.
@@ -136,50 +132,61 @@ uv run pytest checks -v
 
 Карточки (все построены на `vitrina`, деньги в долларах США):
 
-1. «Средняя сумма транзакций по категориям» - столбчатая диаграмма (сравнение групп).
-2. «Средняя сумма транзакций по времени в сутках» - столбчатая диаграмма.
+1. «Средняя сумма транзакций по категориям» - столбчатая диаграмма, сравнение категорий.
+2. «Средняя сумма транзакций по времени в сутках» - столбчатая диаграмма, сравнение частей суток.
 3. «Максимальные значения по категориям, доллары» - KPI-карточки `Max of avg_amt` для `entertainment` и `food_dining`.
-4. <<динамика по `trans_year`/`trans_month` или детальная таблица - добавить и описать>>
 
-Срез: <<срез по `trans_year` и/или `category`; указать, какие карточки он меняет, а какие нет>>.
+**Фильтр.** В панели Filters задан фильтр по `category`. Он применён к диаграмме «по времени в сутках» (на скриншоте выбрана категория `food_dining`) и меняет только её: диаграмма показывает среднее по частям суток для выбранной категории. Диаграмма по категориям и KPI-карточки (в них категории зафиксированы фильтром `entertainment`, `food_dining`) от него не меняются.
 
-**Как считаются метрики.** Витрина агрегирована до `category x part_day x year x month`. В диаграммах стоит агрегация `Average of avg_amt`: это **среднее по группам витрины**, где каждая группа (месяц и время суток) имеет одинаковый вес независимо от числа транзакций в ней. Это не средний чек по всем транзакциям категории: такое значение считается как `SUM(sum_amt) / SUM(cnt_trans)` и может отличаться (оба варианта есть в `checks/bi_reconcile.sql`). В карточках `Max of avg_amt` берётся максимум по группам.
+**Как считаются метрики.** Витрина агрегирована до `category x part_day x year x month`. В диаграммах стоит агрегация `Average of avg_amt`: это **среднее по группам витрины**, где каждая группа (месяц и время суток) имеет одинаковый вес независимо от числа транзакций в ней. Это не средний чек по всем транзакциям категории. В карточках `Max of avg_amt` берётся максимум по группам. Значения диаграмм и карточек проверяются автоматически (`test_bi_*`).
 
-`cnt_cards` и `cnt_merchants` между группами не суммируются (distinct-count); в карточках их можно показывать только в разрезе одной группы.
+`cnt_cards` и `cnt_merchants` между группами не суммируются (distinct-count).
 
 ![Дашборд](docs/dashboard.png)
 
 ### Сверка BI с SQL
 
-Запросы: `checks/bi_reconcile.sql`. Фильтры в BI и в SQL одинаковые. Те же значения проверяются автоматически тестами `test_bi_*`.
+Запросы: `checks/bi_reconcile.sql`, запрос 1. Фильтры в BI и в SQL одинаковые (`category IN ('entertainment', 'food_dining')`).
 
 | Показатель | Фильтр | BI | SQL | Совпало |
 |---|---|---|---|---|
-| Max of avg_amt | category = entertainment | 102,56 | <<результат запроса 1>> | <<да/нет>> |
-| Max of avg_amt | category = food_dining | 86,46 | <<результат запроса 1>> | <<да/нет>> |
-| Average of avg_amt | category = travel | <<из BI>> | <<результат запросов 2 и 3>> | <<да/нет>> |
+| Max of avg_amt | category = entertainment | 70,75 | 70.75 | да |
+| Max of avg_amt | category = food_dining | 86,46 | 86.46 | да |
+
+![Сверка BI с SQL](docs/bi_check.png)
 
 ## 9. Ограничения
 
 - Витрина - view: при большом ODS каждый запрос пересчитывает агрегат (оптимизация и инкрементальное обновление не делались).
 - `cnt_cards` и `cnt_merchants` не аддитивны.
-- Показатели `Average of avg_amt` в BI - это среднее по группам витрины, а не средний чек по транзакциям (см. раздел 8); для среднего по транзакциям используется `SUM(sum_amt) / SUM(cnt_trans)` (запрос 5 в `checks/bi_reconcile.sql`).
+- `Average of avg_amt` в BI - это среднее по группам витрины, а не средний чек по транзакциям (см. раздел 8).
 - Дашборд Power BI лежит в репозитории как `.pbix`; пересоздать его можно по разделу 8 и SQL из `vitrina.sql`.
 
 ## 10. Структура папки
 
 ```text
 hw3/
-  README.md
-  .env.example, .gitignore, pyproject.toml, uv.lock
-  docker-compose.yml          # PostgreSQL
-  init/init.sql               # DDL + загрузка STG
-  load.sql                    # STG -> ODS
-  vitrina.sql                 # витрина (view)
-  vitrina.pbix                # дашборд Power BI
-  notebooks/etl.ipynb         # Extract/Transform полных данных
-  sample/                     # небольшой вход и его генератор
-  checks/                     # автоматические проверки и сверка с BI
-  docs/dashboard.png          # скриншот дашборда
-  hw2/                        # копия решения ДЗ2 (справочно)
+├── README.md
+├── .env.example, .gitignore, .python-version
+├── pyproject.toml, uv.lock
+├── docker-compose.yml          # PostgreSQL (порт 5433)
+├── init/
+│   └── init.sql                # DDL + загрузка STG (data/df.csv в Git не попадает)
+├── load.sql                    # STG -> ODS
+├── vitrina.sql                 # витрина (view)
+├── vitrina.pbix                # дашборд Power BI
+├── notebooks/
+│   └── etl.ipynb               # Extract/Transform полных данных Kaggle
+├── sample/
+│   ├── df_sample.csv           # небольшой вход, 600 строк
+│   └── make_sample.py          # генератор примера
+├── checks/
+│   ├── requirements.txt
+│   ├── test_vitrina.py         # автоматические проверки (pytest)
+│   └── bi_reconcile.sql        # сверка BI с SQL
+├── docs/
+│   ├── dashboard.png           # скриншот дашборда
+│   └── bi_check.png            # сверка BI с SQL
+├── src/hw1/__init__.py         # заглушка шаблона uv
+└── hw2/                        # копия решения ДЗ2 (справочно)
 ```
